@@ -70,3 +70,27 @@ JSON canônico e `sha256` verificável tanto pela própria CLI quanto pelo
 cargo run -p onion-node --bin onioncoin -- simulate --steps 128 --claimed 73 --out session.json
 cargo run -p onion-node --bin onioncoin -- verify-receipt session.json
 ```
+
+### Rede TCP Multi-Nó (`tokio::net`) + Persistência em Disco (`onioncoin-state-v1`)
+
+O `onion-node` inclui um daemon TCP real com framing binário `u32_be(len) || JSON`
+(limite de `1 MiB` + timeout de I/O) e persistência atômica em disco
+(`tmp` + `rename`, verificando `sha256` canônico e conservação exata de oferta ao carregar):
+
+```bash
+# 1. Subir um cluster TCP real de 4 validadores, executar pagamentos/streams em 1 RTT,
+#    punir equivocação, desligar todos os nós e religar o validador #0 apenas do disco:
+cargo run -p onion-node --bin onioncoin -- cluster-demo \
+  --data-dir ./cluster_data --steps 128 --claimed 73 --out ./cluster_data/receipt.json
+
+# 2. Operar um daemon standalone persistente e consultá-lo via TCP a partir de outro processo:
+cargo run -p onion-node --bin onioncoin -- init-genesis --state ./node0.state.json
+cargo run -p onion-node --bin onioncoin -- serve --bind 127.0.0.1:19440 \
+  --state ./node0.state.json \
+  --seed-hex 010000000000000000000000000000c00000000000000000000000000000005a
+cargo run -p onion-node --bin onioncoin -- status --peer 127.0.0.1:19440
+```
+
+Todos os arquivos de estado (`onioncoin-state-v1`) e recibos (`onioncoin-session-v1`,
+`onioncoin-cluster-v1`) são verificáveis diretamente por `onioncoin verify-receipt`
+e por `cypherverify batch`.

@@ -461,6 +461,33 @@ impl Ledger {
         })
     }
 
+    pub fn next_id(&self) -> u64 {
+        self.next_id
+    }
+
+    /// Restore a persisted ledger snapshot and immediately verify exact supply conservation.
+    pub fn restore(
+        bft: ChronoBondBFT,
+        balances: BTreeMap<PubKey32, u64>,
+        genesis_supply: u64,
+        streams: BTreeMap<Hash32, OnionStream>,
+        onion_hashes_executed: u64,
+        next_id: u64,
+    ) -> Result<Self, OnionError> {
+        let ledger = Self {
+            bft,
+            balances,
+            genesis_supply,
+            streams,
+            onion_hashes_executed,
+            next_id: next_id.max(1),
+        };
+        if ledger.total_supply_check()? != genesis_supply {
+            return Err(OnionError::ValueConservationViolated);
+        }
+        Ok(ledger)
+    }
+
     pub fn sign_msg(tx_type: &[u8], fields: &[&[u8]]) -> Result<Vec<u8>, OnionError> {
         let mut all = Vec::with_capacity(fields.len().saturating_add(2));
         all.push(CHAIN_ID);

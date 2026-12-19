@@ -3,7 +3,7 @@ name = "onion-node"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Async Fast-Path BCB vote router, 1-RTT Quorum Certificates, and OnionCoin devnet CLI."
+description = "OnionCoin TCP validator daemon, persistent ledger store, 1-RTT Quorum Certificates, and CLI."
 
 [[bin]]
 name = "onioncoin"
@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 onion-core.workspace = true
 onion-crypto.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
