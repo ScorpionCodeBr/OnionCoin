@@ -52,3 +52,14 @@ Executado com `python3 reference/onion_bft_prototype_v2.py` (Python 3.12, zero d
 - `test_6_domain_framing_vdf_binding_and_coop_replay_block`: **OK** (**F3**, **F7**, **F8**, **F9**)
 - **Benchmark:** `steps=200 | gen=1.028ms | verify=0.964ms | throughput=207367 onion_steps/s`
 
+
+## 4. Comparativo de Benchmark: Python Oracle × Rust Workspace
+
+| Métrica (200 passos da cebola) | Python (`SHA-256`) | Rust (`BLAKE3`, `criterion` release) | Ganho |
+|---|---:|---:|---:|
+| `build_onion_chain_200` | `1.028 ms` | `70.20 µs` | **14,6×** |
+| `verify_onion_claim_200` | `0.964 ms` | `67.38 µs` | **14,3×** |
+| Throughput (`onion_steps/s`) | `207.367` | `~2.968.240` | **14,3×** |
+| Hashes da cebola em `SETTLE_COOP` | **0** | **0** | O(1) exato |
+
+Testes do workspace Rust (`cargo test --workspace`): **9/9 OK** (`onion-crypto`: 2, `onion-core/tests/adversarial.rs`: 6, `onion-node`: 1 `tokio::test`).

@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, "feat/**"]
 
 permissions:
   contents: read
@@ -23,3 +23,17 @@ jobs:
         run: ruff check --select E9,F,B,S --ignore S101 reference/onion_bft_prototype_v2.py
       - name: Executar oráculo Python (6 testes adversariais + benchmark)
         run: python reference/onion_bft_prototype_v2.py
+
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Executar testes do workspace Cargo (inclui cluster TCP + disco)
+        run: cargo test --workspace
+      - name: Executar cluster TCP 4 nós com persistência em disco e verificar recibos
+        run: |
+          cargo run -p onion-node --bin onioncoin -- simulate --steps 128 --claimed 73 --out /tmp/session.json
+          cargo run -p onion-node --bin onioncoin -- verify-receipt /tmp/session.json
+          cargo run -p onion-node --bin onioncoin -- cluster-demo --data-dir /tmp/cluster --steps 128 --claimed 73 --out /tmp/cluster/receipt.json
+          cargo run -p onion-node --bin onioncoin -- verify-receipt /tmp/cluster/receipt.json
+          cargo run -p onion-node --bin onioncoin -- verify-receipt /tmp/cluster/validator_0.state.json

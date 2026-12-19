@@ -1,0 +1,15 @@
+[package]
+name = "onion-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Criterion benchmarks for OnionCoin onion chains and settlement paths."
+
+[dev-dependencies]
+criterion.workspace = true
+onion-core.workspace = true
+onion-crypto.workspace = true
+
+[[bench]]
+name = "onion_bench"
+harness = false

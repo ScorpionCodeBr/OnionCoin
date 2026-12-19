@@ -1,0 +1,10 @@
+[package]
+name = "onion-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "OnionCoin UTXO_ONION_STREAM and Chrono-Bond BFT deterministic state machines."
+
+[dependencies]
+onion-crypto.workspace = true
+thiserror.workspace = true
