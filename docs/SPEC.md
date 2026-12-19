@@ -132,3 +132,20 @@ Assinaturas na referência Python utilizam **Ed25519** (`reference/_ed25519.py`)
   ```
 - Aplicada **apenas** a nós offline; 100% queimada em `burned_supply`.
 - Nós com `bond < required_bond // 10` são ejetados do conjunto ativo (`active = False`).
+
+---
+
+## 6. Camada de Viabilidade Econômica (`v0.2`)
+
+Estende o núcleo para operar como rede sustentável de *clearing* M2M na economia de tokens de IA, preservando 100% das invariantes de `AGENTS.md`:
+
+1. **`QC Fee Split` não inflacionário (`distribute_qc_fee`):**
+   - `SIMPLE_TRANSFER_V2`, `OPEN_STREAM_V2` e `ROLLOVER_COOP_V2` permitem declarar `fee_native: u64` em `ONION` nativo (`NATIVE_ASSET_ID = 0x00..00`).
+   - Dado um `QuorumCertificate` válido com $k$ signatários: `share = fee_native / k` é creditado em `validator_fee_rewards[pk]` (saldo sacável separado de `bond` — **nunca** aumenta `effective_weight`, proibindo juros compostos/plutocracia) e `rem = fee_native % k` é queimado permanentemente em `burned_supply`.
+   - `SETTLE_COOP` permanece com `fee = 0` para incentivar fechamento cooperativo.
+2. **Escala para milhões de tokens (`tokens_per_step` + `ROLLOVER_COOP_V2`):**
+   - `OnionStream` inclui `tokens_per_step: u64` (ex.: `512` tokens de LLM por pré-imagem BLAKE3 $\Rightarrow$ `4096 * 512 = 2.097.152` tokens por stream sem exigir STARK).
+   - `ROLLOVER_COOP_V2` liquida cooperativamente o stream atual e abre o próximo em **uma única transição $O(1)$ com 0 hashes da cebola**, reaproveitando `carry_over`.
+3. **Liquidação Multi-Ativo (`asset_id: Hash32`):**
+   - `NATIVE_ASSET_ID` (`0x00..00`) é obrigatório para `bond` de validadores e `fee_native` de consenso (demanda estrutural pelo token `ONION`).
+   - Ativos estáveis registrados (ex.: `SATD_ASSET_ID`, pareado ao `satoshi-dollar`) podem denominar o principal do stream (`total_locked`), eliminando o risco cambial do provedor de GPU/energia com conservação exata verificada por ativo (`verify_all_asset_supplies`).

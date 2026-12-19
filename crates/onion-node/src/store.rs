@@ -4,13 +4,13 @@
 //! rest of the ScorpionCodeBr ecosystem (`cypherverify` verifies any snapshot
 //! file out-of-the-box). Writes use a temporary sibling file + `fs::rename`
 //! so crashes never leave half-written state, and loading refuses any file
-//! whose `sha256` or supply conservation fails.
+//! whose `sha256` or native/multi-asset supply conservation fails.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use onion_core::{ChronoBondBFT, Ledger, OnionError, OnionStream, Validator};
+use onion_core::{ChronoBondBFT, Ledger, OnionError, OnionStream, Validator, NATIVE_ASSET_ID};
 use onion_crypto::{Hash32, PubKey32};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -92,6 +92,14 @@ pub fn verify_canonical_sha256(raw_text: &str) -> Result<(Map<String, Value>, St
     Ok((obj, actual))
 }
 
+fn default_native_asset_hex() -> String {
+    hex_encode(&NATIVE_ASSET_ID)
+}
+
+fn default_tokens_per_step() -> u64 {
+    1
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 struct ValidatorDto {
     pk: String,
@@ -106,13 +114,24 @@ struct StreamDto {
     utxo_id: String,
     payer_pk: String,
     payee_pk: String,
+    #[serde(default = "default_native_asset_hex")]
+    asset_id: String,
     salt: String,
     tip_hash: String,
     step_value: u64,
     max_steps: u64,
+    #[serde(default = "default_tokens_per_step")]
+    tokens_per_step: u64,
     expiry_epoch: u64,
     grace_window: u64,
     spent: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct AssetBalanceDto {
+    asset_id: String,
+    owner_pk: String,
+    amount: u64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -123,6 +142,10 @@ struct SnapshotCoreDto {
     next_id: u64,
     bft: BftDto,
     balances: BTreeMap<String, u64>,
+    #[serde(default)]
+    asset_supplies: BTreeMap<String, u64>,
+    #[serde(default)]
+    asset_balances: Vec<AssetBalanceDto>,
     streams: Vec<StreamDto>,
 }
 
@@ -135,9 +158,13 @@ struct BftDto {
     current_epoch: u64,
     stalled_rounds: u64,
     burned_supply: u64,
+    #[serde(default)]
+    pending_fee_pool: u64,
     slashed_events: u64,
     validators: Vec<ValidatorDto>,
     whistleblower_rewards: BTreeMap<String, u64>,
+    #[serde(default)]
+    validator_fee_rewards: BTreeMap<String, u64>,
 }
 
 /// Atomically persist `ledger` to `path` as a self-hashed `onioncoin-state-v1` JSON document.
@@ -160,10 +187,30 @@ pub fn save_ledger_atomic(path: &Path, ledger: &Ledger) -> Result<String, StoreE
         .iter()
         .map(|(k, v)| (hex_encode(k), *v))
         .collect();
+    let fee_rewards = ledger
+        .bft
+        .validator_fee_rewards
+        .iter()
+        .map(|(k, v)| (hex_encode(k), *v))
+        .collect();
     let balances = ledger
         .balances
         .iter()
         .map(|(k, v)| (hex_encode(k), *v))
+        .collect();
+    let asset_supplies = ledger
+        .asset_supplies
+        .iter()
+        .map(|(k, v)| (hex_encode(k), *v))
+        .collect();
+    let asset_balances = ledger
+        .asset_balances
+        .iter()
+        .map(|((aid, pk), amount)| AssetBalanceDto {
+            asset_id: hex_encode(aid),
+            owner_pk: hex_encode(pk),
+            amount: *amount,
+        })
         .collect();
     let streams = ledger
         .streams
@@ -172,10 +219,12 @@ pub fn save_ledger_atomic(path: &Path, ledger: &Ledger) -> Result<String, StoreE
             utxo_id: hex_encode(&s.utxo_id),
             payer_pk: hex_encode(&s.payer_pk),
             payee_pk: hex_encode(&s.payee_pk),
+            asset_id: hex_encode(&s.asset_id),
             salt: hex_encode(&s.salt),
             tip_hash: hex_encode(&s.tip_hash),
             step_value: s.step_value,
             max_steps: s.max_steps,
+            tokens_per_step: s.tokens_per_step,
             expiry_epoch: s.expiry_epoch,
             grace_window: s.grace_window,
             spent: s.spent,
@@ -195,11 +244,15 @@ pub fn save_ledger_atomic(path: &Path, ledger: &Ledger) -> Result<String, StoreE
             current_epoch: ledger.bft.current_epoch,
             stalled_rounds: ledger.bft.stalled_rounds,
             burned_supply: ledger.bft.burned_supply,
+            pending_fee_pool: ledger.bft.pending_fee_pool,
             slashed_events: ledger.bft.slashed_events,
             validators,
             whistleblower_rewards: rewards,
+            validator_fee_rewards: fee_rewards,
         },
         balances,
+        asset_supplies,
+        asset_balances,
         streams,
     };
 
@@ -225,7 +278,7 @@ pub fn save_ledger_atomic(path: &Path, ledger: &Ledger) -> Result<String, StoreE
     Ok(sha)
 }
 
-/// Load a persisted `onioncoin-state-v1` file, verifying both `sha256` and exact supply conservation.
+/// Load a persisted `onioncoin-state-v1` file, verifying `sha256` and exact conservation of ALL assets.
 pub fn load_ledger_verified(path: &Path) -> Result<(Ledger, String), StoreError> {
     let raw = fs::read_to_string(path)?;
     let (obj, sha) = verify_canonical_sha256(&raw)?;
@@ -252,6 +305,10 @@ pub fn load_ledger_verified(path: &Path) -> Result<(Ledger, String), StoreError>
     for (k, val) in dto.bft.whistleblower_rewards {
         rewards.insert(hex_decode_fixed(&k, "whistleblower.pk")?, val);
     }
+    let mut fee_rewards = BTreeMap::new();
+    for (k, val) in dto.bft.validator_fee_rewards {
+        fee_rewards.insert(hex_decode_fixed(&k, "validator_fee.pk")?, val);
+    }
     let bft = ChronoBondBFT {
         validators,
         required_bond: dto.bft.required_bond,
@@ -262,12 +319,24 @@ pub fn load_ledger_verified(path: &Path) -> Result<(Ledger, String), StoreError>
         stalled_rounds: dto.bft.stalled_rounds,
         burned_supply: dto.bft.burned_supply,
         whistleblower_rewards: rewards,
+        validator_fee_rewards: fee_rewards,
+        pending_fee_pool: dto.bft.pending_fee_pool,
         slashed_events: dto.bft.slashed_events,
     };
 
     let mut balances = BTreeMap::new();
     for (k, val) in dto.balances {
         balances.insert(hex_decode_fixed(&k, "balance.pk")?, val);
+    }
+    let mut asset_supplies = BTreeMap::new();
+    for (k, val) in dto.asset_supplies {
+        asset_supplies.insert(hex_decode_fixed(&k, "asset_supply.id")?, val);
+    }
+    let mut asset_balances = BTreeMap::new();
+    for item in dto.asset_balances {
+        let aid: Hash32 = hex_decode_fixed(&item.asset_id, "asset_balance.asset_id")?;
+        let pk: PubKey32 = hex_decode_fixed(&item.owner_pk, "asset_balance.owner_pk")?;
+        asset_balances.insert((aid, pk), item.amount);
     }
     let mut streams = BTreeMap::new();
     for s in dto.streams {
@@ -278,10 +347,12 @@ pub fn load_ledger_verified(path: &Path) -> Result<(Ledger, String), StoreError>
                 utxo_id,
                 payer_pk: hex_decode_fixed(&s.payer_pk, "stream.payer_pk")?,
                 payee_pk: hex_decode_fixed(&s.payee_pk, "stream.payee_pk")?,
+                asset_id: hex_decode_fixed(&s.asset_id, "stream.asset_id")?,
                 salt: hex_decode_fixed(&s.salt, "stream.salt")?,
                 tip_hash: hex_decode_fixed(&s.tip_hash, "stream.tip_hash")?,
                 step_value: s.step_value,
                 max_steps: s.max_steps,
+                tokens_per_step: s.tokens_per_step,
                 expiry_epoch: s.expiry_epoch,
                 grace_window: s.grace_window,
                 spent: s.spent,
@@ -289,10 +360,12 @@ pub fn load_ledger_verified(path: &Path) -> Result<(Ledger, String), StoreError>
         );
     }
 
-    let ledger = Ledger::restore(
+    let ledger = Ledger::restore_multi_asset(
         bft,
         balances,
         dto.genesis_supply,
+        asset_balances,
+        asset_supplies,
         streams,
         dto.onion_hashes_executed,
         dto.next_id,

@@ -17,7 +17,7 @@ use std::process::ExitCode;
 
 use onion_core::{
     build_onion_chain, vdf_maturation_proof, vote_message, ChronoBondBFT, Ledger, OnionError,
-    QuorumCertificate, Validator,
+    QuorumCertificate, RolloverNewStream, Validator, SATD_ASSET_ID,
 };
 use onion_crypto::{derive_keypair, domain_hash, sign, PubKey32, SigningKey, DOM_TX_HASH};
 use onion_node::net::{
@@ -85,7 +85,12 @@ fn build_default_devnet_ledger() -> Result<
     balances.insert(payee.1, 0);
     balances.insert(whistleblower.1, 0);
 
-    let ledger = Ledger::new(bft, balances).map_err(|e| e.to_string())?;
+    let mut ledger = Ledger::new(bft, balances).map_err(|e| e.to_string())?;
+    let mut satd_holders = BTreeMap::new();
+    satd_holders.insert(payer.1, 500_000);
+    ledger
+        .register_pegged_asset(SATD_ASSET_ID, satd_holders)
+        .map_err(|e| e.to_string())?;
     Ok((ledger, all_validators, payer, payee, whistleblower))
 }
 
@@ -311,20 +316,161 @@ async fn run_devnet_simulation(steps: u64, claimed: u64) -> Result<Value, String
         return Err("violação de conservação de oferta!".to_string());
     }
 
+    // 7. Economic Layer v0.2: SATD-pegged AI stream (512 LLM tokens/step) + QC Fee Split + O(1) ROLLOVER_COOP.
+    let salt3 = [0xC3u8; 32];
+    let chain3 = build_onion_chain([0x33u8; 32], &salt3, &payer.1, &payee.1, steps)
+        .map_err(|e| e.to_string())?;
+    let tip3 = chain3[chain3.len() - 1];
+    let fee_open = 31u64; // 31 / 3 honest signers = 10 each, remainder 1 burned!
+    let open3_msg = Ledger::sign_msg(
+        b"OPEN_STREAM_V2",
+        &[
+            &payer.1,
+            &payee.1,
+            &SATD_ASSET_ID,
+            &salt3,
+            &tip3,
+            &50u64.to_be_bytes(),
+            &steps.to_be_bytes(),
+            &512u64.to_be_bytes(),
+            &5u64.to_be_bytes(),
+            &2u64.to_be_bytes(),
+            &fee_open.to_be_bytes(),
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    let stream3_id = ledger
+        .open_stream_v2(
+            payer.1,
+            payee.1,
+            SATD_ASSET_ID,
+            salt3,
+            tip3,
+            50,
+            steps,
+            512,
+            5,
+            2,
+            fee_open,
+            &sign(&payer.0, &open3_msg),
+        )
+        .map_err(|e| e.to_string())?;
+    let open3_tx = domain_hash(DOM_TX_HASH, &[b"OPEN_STREAM_V2", &stream3_id]).map_err(|e| e.to_string())?;
+    let open3_qc = certify_in_fast_path(
+        &router,
+        &ledger.bft,
+        &all_validators[..3],
+        stream3_id,
+        open3_tx,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let (fee_share_per_validator, fee_remainder_burned) = ledger
+        .bft
+        .distribute_qc_fee(&open3_qc, fee_open)
+        .map_err(|e| e.to_string())?;
+
+    let satd_locked = steps * 50;
+    let satd_payout = satd_locked / 2;
+    let satd_carry = satd_locked - satd_payout;
+    let salt4 = [0xD4u8; 32];
+    let chain4 = build_onion_chain([0x44u8; 32], &salt4, &payer.1, &payee.1, steps)
+        .map_err(|e| e.to_string())?;
+    let tip4 = chain4[chain4.len() - 1];
+    let next_spec = RolloverNewStream {
+        salt: salt4,
+        tip_hash: tip4,
+        step_value: 50,
+        max_steps: steps,
+        tokens_per_step: 512,
+        expiry_epoch: 7,
+        grace_window: 2,
+    };
+    let roll_msg = Ledger::sign_msg(
+        b"ROLLOVER_COOP_V2",
+        &[
+            &stream3_id,
+            &SATD_ASSET_ID,
+            &satd_payout.to_be_bytes(),
+            &satd_carry.to_be_bytes(),
+            &next_spec.salt,
+            &next_spec.tip_hash,
+            &next_spec.step_value.to_be_bytes(),
+            &next_spec.max_steps.to_be_bytes(),
+            &next_spec.tokens_per_step.to_be_bytes(),
+            &next_spec.expiry_epoch.to_be_bytes(),
+            &next_spec.grace_window.to_be_bytes(),
+            &15u64.to_be_bytes(),
+            &payee.1,
+            &payer.1,
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    let hashes_before_roll = ledger.onion_hashes_executed;
+    let stream4_id = ledger
+        .rollover_coop(
+            &stream3_id,
+            satd_payout,
+            satd_carry,
+            next_spec,
+            15,
+            &sign(&payer.0, &roll_msg),
+            &sign(&payee.0, &roll_msg),
+        )
+        .map_err(|e| e.to_string())?;
+    let rollover_hashes = ledger.onion_hashes_executed - hashes_before_roll;
+    let roll_tx =
+        domain_hash(DOM_TX_HASH, &[b"ROLLOVER_COOP_V2", &stream3_id, &stream4_id]).map_err(|e| e.to_string())?;
+    let roll_qc = certify_in_fast_path(
+        &router,
+        &ledger.bft,
+        &all_validators[..3],
+        stream4_id,
+        roll_tx,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let (roll_share, roll_rem) = ledger
+        .bft
+        .distribute_qc_fee(&roll_qc, 15)
+        .map_err(|e| e.to_string())?;
+
+    let final_supply = ledger.total_supply_check().map_err(|e| e.to_string())?;
+    if final_supply != ledger.genesis_supply {
+        return Err("violação de conservação de ONION após camada econômica!".to_string());
+    }
+    ledger
+        .verify_all_asset_supplies()
+        .map_err(|e| e.to_string())?;
+    let token_capacity = ledger.streams[&stream4_id]
+        .max_token_capacity()
+        .map_err(|e| e.to_string())?;
+
     let Value::Object(root) = json!({
         "schema": SESSION_SCHEMA,
         "chain_id": "onioncoin-devnet-v1",
         "logical_epoch": ledger.bft.current_epoch,
         "supply": {
             "genesis_supply": ledger.genesis_supply,
-            "accounted_supply": supply_check,
+            "accounted_supply": final_supply,
             "burned_supply": ledger.bft.burned_supply,
-            "conservation_ok": supply_check == ledger.genesis_supply,
+            "conservation_ok": final_supply == ledger.genesis_supply,
         },
         "balances": {
             "payer_alpha": ledger.balances.get(&payer.1).copied().unwrap_or(0),
             "payee_beta": ledger.balances.get(&payee.1).copied().unwrap_or(0),
+            "payer_alpha_satd": ledger.asset_balance(&SATD_ASSET_ID, &payer.1),
+            "payee_beta_satd": ledger.asset_balance(&SATD_ASSET_ID, &payee.1),
             "whistleblower_gamma_reward": whistleblower_reward,
+        },
+        "economic_layer_v0_2": {
+            "pegged_asset_id": hex_encode(&SATD_ASSET_ID),
+            "tokens_per_step": 512,
+            "llm_token_capacity_per_stream": token_capacity,
+            "qc_fee_per_honest_validator": fee_share_per_validator + roll_share,
+            "qc_fee_remainder_burned": fee_remainder_burned + roll_rem,
+            "rollover_coop_new_stream_id": hex_encode(&stream4_id),
+            "rollover_coop_onion_hashes_on_chain": rollover_hashes,
         },
         "fast_path_finality": {
             "simple_transfer_tx": hex_encode(&transfer_tx),

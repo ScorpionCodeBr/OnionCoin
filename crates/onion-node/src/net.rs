@@ -13,7 +13,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use onion_core::{vote_message, EquivocationProof, Ledger, OnionError, QuorumCertificate};
+use onion_core::{
+    vote_message, EquivocationProof, Ledger, OnionError, QuorumCertificate, RolloverNewStream,
+};
 use onion_crypto::{domain_hash, sign, verify, Hash32, PubKey32, Sig64, SigningKey, DOM_TX_HASH};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -105,6 +107,44 @@ pub enum WireTx {
     },
     AdvanceRound {
         online_pks: Vec<String>,
+    },
+    OpenStreamV2 {
+        payer_pk: String,
+        payee_pk: String,
+        asset_id: String,
+        salt: String,
+        tip_hash: String,
+        step_value: u64,
+        max_steps: u64,
+        tokens_per_step: u64,
+        expiry_epoch: u64,
+        grace_window: u64,
+        fee_native: u64,
+        payer_sig: String,
+    },
+    RolloverCoop {
+        old_utxo_id: String,
+        payout: u64,
+        carry_over: u64,
+        salt: String,
+        tip_hash: String,
+        step_value: u64,
+        max_steps: u64,
+        tokens_per_step: u64,
+        expiry_epoch: u64,
+        grace_window: u64,
+        fee_native: u64,
+        payer_sig: String,
+        payee_sig: String,
+    },
+    DistributeQcFee {
+        utxo_id: String,
+        tx_hash: String,
+        epoch: u64,
+        certified_weight: u64,
+        quorum_weight: u64,
+        signatures: BTreeMap<String, String>,
+        fee_native: u64,
     },
 }
 
@@ -422,6 +462,113 @@ fn apply_and_vote(inner: &mut DaemonInner, tx: WireTx) -> Result<WireResponse, N
             let sr = inner.ledger.bft.stalled_rounds.to_be_bytes();
             let uid = domain_hash(DOM_TX_HASH, &[b"EPOCH_ROUND", &ep, &sr]).map_err(OnionError::from)?;
             (uid, uid)
+        }
+        WireTx::OpenStreamV2 {
+            payer_pk,
+            payee_pk,
+            asset_id,
+            salt,
+            tip_hash,
+            step_value,
+            max_steps,
+            tokens_per_step,
+            expiry_epoch,
+            grace_window,
+            fee_native,
+            payer_sig,
+        } => {
+            let ppk: PubKey32 = hex_decode_fixed(&payer_pk, "payer_pk")?;
+            let qpk: PubKey32 = hex_decode_fixed(&payee_pk, "payee_pk")?;
+            let aid: Hash32 = hex_decode_fixed(&asset_id, "asset_id")?;
+            let slt: Hash32 = hex_decode_fixed(&salt, "salt")?;
+            let tip: Hash32 = hex_decode_fixed(&tip_hash, "tip_hash")?;
+            let sig: Sig64 = hex_decode_fixed(&payer_sig, "payer_sig")?;
+            let uid = inner.ledger.open_stream_v2(
+                ppk,
+                qpk,
+                aid,
+                slt,
+                tip,
+                step_value,
+                max_steps,
+                tokens_per_step,
+                expiry_epoch,
+                grace_window,
+                fee_native,
+                &sig,
+            )?;
+            let txh = domain_hash(DOM_TX_HASH, &[b"OPEN_STREAM_V2", &uid]).map_err(OnionError::from)?;
+            (uid, txh)
+        }
+        WireTx::RolloverCoop {
+            old_utxo_id,
+            payout,
+            carry_over,
+            salt,
+            tip_hash,
+            step_value,
+            max_steps,
+            tokens_per_step,
+            expiry_epoch,
+            grace_window,
+            fee_native,
+            payer_sig,
+            payee_sig,
+        } => {
+            let old_uid: Hash32 = hex_decode_fixed(&old_utxo_id, "old_utxo_id")?;
+            let slt: Hash32 = hex_decode_fixed(&salt, "salt")?;
+            let tip: Hash32 = hex_decode_fixed(&tip_hash, "tip_hash")?;
+            let sp: Sig64 = hex_decode_fixed(&payer_sig, "payer_sig")?;
+            let sq: Sig64 = hex_decode_fixed(&payee_sig, "payee_sig")?;
+            let new_uid = inner.ledger.rollover_coop(
+                &old_uid,
+                payout,
+                carry_over,
+                RolloverNewStream {
+                    salt: slt,
+                    tip_hash: tip,
+                    step_value,
+                    max_steps,
+                    tokens_per_step,
+                    expiry_epoch,
+                    grace_window,
+                },
+                fee_native,
+                &sp,
+                &sq,
+            )?;
+            let txh =
+                domain_hash(DOM_TX_HASH, &[b"ROLLOVER_COOP_V2", &old_uid, &new_uid]).map_err(OnionError::from)?;
+            (old_uid, txh)
+        }
+        WireTx::DistributeQcFee {
+            utxo_id,
+            tx_hash,
+            epoch,
+            certified_weight,
+            quorum_weight,
+            signatures,
+            fee_native,
+        } => {
+            let uid: Hash32 = hex_decode_fixed(&utxo_id, "qc.utxo_id")?;
+            let txh: Hash32 = hex_decode_fixed(&tx_hash, "qc.tx_hash")?;
+            let mut sig_map = BTreeMap::new();
+            for (k, v) in signatures {
+                sig_map.insert(hex_decode_fixed(&k, "qc.pk")?, hex_decode_fixed(&v, "qc.sig")?);
+            }
+            let qc = QuorumCertificate {
+                utxo_id: uid,
+                tx_hash: txh,
+                epoch,
+                certified_weight,
+                quorum_weight,
+                signatures: sig_map,
+            };
+            inner.ledger.bft.distribute_qc_fee(&qc, fee_native)?;
+            let fb = fee_native.to_be_bytes();
+            let fee_uid =
+                domain_hash(DOM_TX_HASH, &[b"QC_FEE_SPLIT", &uid, &txh, &fb]).map_err(OnionError::from)?;
+            (fee_uid, fee_uid)
         }
     };
 

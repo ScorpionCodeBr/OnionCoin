@@ -94,3 +94,9 @@ cargo run -p onion-node --bin onioncoin -- status --peer 127.0.0.1:19440
 Todos os arquivos de estado (`onioncoin-state-v1`) e recibos (`onioncoin-session-v1`,
 `onioncoin-cluster-v1`) são verificáveis diretamente por `onioncoin verify-receipt`
 e por `cypherverify batch`.
+
+### Camada de Viabilidade Econômica (`v0.2` — Economia de Tokens de IA)
+
+- **`QC Fee Split` sem inflação (`distribute_qc_fee`):** taxas pagas em `ONION` nativo são divididas por inteiro entre os signatários do `QuorumCertificate` (`share = fee / k` em `validator_fee_rewards`, separado de `bond` $\Rightarrow$ zero juros compostos / anti-plutocracia), com o resto `fee % k` queimado permanentemente.
+- **Lotes de tokens de LLM + `ROLLOVER_COOP_V2` ($O(1)$, 0 hashes):** `tokens_per_step` permite cobrir **2.097.152 tokens de LLM por stream** (`4096 * 512`) sem precisar de prova STARK, renovando o stream atomicamente com zero hashes da cebola.
+- **Streams Multi-Ativo (`asset_id` / `SATD_ASSET_ID`):** permite denominar o principal do stream em unidade estável (`SATD`), eliminando o risco cambial do provedor de GPU enquanto mantém `ONION` nativo obrigatório para `bond` e `fee`.
