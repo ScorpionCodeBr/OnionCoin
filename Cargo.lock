@@ -541,6 +541,8 @@ version = "0.1.0"
 dependencies = [
  "onion-core",
  "onion-crypto",
+ "serde_json",
+ "sha2",
  "thiserror",
  "tokio",
 ]

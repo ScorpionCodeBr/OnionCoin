@@ -59,3 +59,14 @@ Aguarde minha aprovação do plano antes de criar os arquivos `.rs`.
 cargo test --workspace
 cargo bench -p onion-bench --bench onion_bench
 ```
+
+### CLI Executável (`onioncoin`) e Integração com `cypherverify`
+
+Gera um recibo determinístico de sessão devnet (`onioncoin-session-v1`) com
+JSON canônico e `sha256` verificável tanto pela própria CLI quanto pelo
+`cypherverify`:
+
+```bash
+cargo run -p onion-node --bin onioncoin -- simulate --steps 128 --claimed 73 --out session.json
+cargo run -p onion-node --bin onioncoin -- verify-receipt session.json
+```

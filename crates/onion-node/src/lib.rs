@@ -1,14 +1,19 @@
-//! Async Fast-Path BCB vote collector using `tokio`.
+//! Async Fast-Path BCB vote collector and 1-RTT Quorum Certificate aggregator using `tokio`.
 //!
-//! Tracks signed votes `(validator_pk, utxo_id) -> (tx_hash, sig)`. If the same
-//! validator submits two distinct `tx_hash` values for the same `utxo_id`, it
-//! immediately emits a verifiable [`EquivocationProof`] so the Slow-Path BFT
-//! can slash the offender.
+//! Tracks signed votes `(validator_pk, utxo_id) -> (tx_hash, sig)`.
+//! - If the same validator submits two distinct `tx_hash` values for the same
+//!   `utxo_id`, it immediately emits a verifiable [`EquivocationProof`] so the
+//!   Slow-Path BFT can slash the offender.
+//! - When `ingest_with_bft` accumulates `certified_weight >= quorum_weight` for
+//!   `(utxo_id, tx_hash)`, it emits a deterministic [`QuorumCertificate`]
+//!   (1-RTT finality).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use onion_core::{vote_message, EquivocationProof, OnionError};
+use onion_core::{
+    vote_message, ChronoBondBFT, EquivocationProof, OnionError, QuorumCertificate,
+};
 use onion_crypto::{verify, Hash32, PubKey32, Sig64};
 use tokio::sync::Mutex;
 
@@ -24,12 +29,19 @@ pub struct FastPathVote {
 pub enum VoteOutcome {
     Accepted,
     Duplicate,
+    Finalized(Box<QuorumCertificate>),
     Equivocation(Box<EquivocationProof>),
+}
+
+#[derive(Default)]
+struct RouterState {
+    by_validator: BTreeMap<(PubKey32, Hash32), (Hash32, Sig64)>,
+    by_tx: BTreeMap<(Hash32, Hash32), BTreeMap<PubKey32, Sig64>>,
 }
 
 #[derive(Clone, Default)]
 pub struct VoteRouter {
-    seen: Arc<Mutex<BTreeMap<(PubKey32, Hash32), (Hash32, Sig64)>>>,
+    state: Arc<Mutex<RouterState>>,
 }
 
 impl VoteRouter {
@@ -42,11 +54,78 @@ impl VoteRouter {
         if !verify(&vote.validator_pk, &msg, &vote.sig) {
             return Err(OnionError::InvalidSignature("FastPathVote"));
         }
-        let mut guard = self.seen.lock().await;
+        let mut guard = self.state.lock().await;
+        Self::record_vote(&mut guard, vote)
+    }
+
+    /// Ingest a signed vote against an active [`ChronoBondBFT`] validator set
+    /// and emit [`VoteOutcome::Finalized`] as soon as 1-RTT quorum is reached.
+    pub async fn ingest_with_bft(
+        &self,
+        bft: &ChronoBondBFT,
+        vote: FastPathVote,
+    ) -> Result<VoteOutcome, OnionError> {
+        let Some(val) = bft.validators.get(&vote.validator_pk) else {
+            return Err(OnionError::ValidatorNotActive);
+        };
+        if val.effective_weight(bft.required_bond) == 0 {
+            return Err(OnionError::ValidatorNotActive);
+        }
+        let msg = vote_message(&vote.utxo_id, &vote.tx_hash)?;
+        if !verify(&vote.validator_pk, &msg, &vote.sig) {
+            return Err(OnionError::InvalidSignature("FastPathVote"));
+        }
+
+        let mut guard = self.state.lock().await;
+        let utxo_id = vote.utxo_id;
+        let tx_hash = vote.tx_hash;
+        let base = Self::record_vote(&mut guard, vote)?;
+        if !matches!(base, VoteOutcome::Accepted) {
+            return Ok(base);
+        }
+
+        let quorum = bft.quorum_weight()?;
+        let sigs = guard
+            .by_tx
+            .get(&(utxo_id, tx_hash))
+            .cloned()
+            .unwrap_or_default();
+        let mut weight = 0u64;
+        let mut active_sigs = BTreeMap::new();
+        for (pk, sig) in sigs {
+            if let Some(v) = bft.validators.get(&pk) {
+                let w = v.effective_weight(bft.required_bond);
+                if w > 0 {
+                    weight = weight.checked_add(w).ok_or(OnionError::Overflow)?;
+                    active_sigs.insert(pk, sig);
+                }
+            }
+        }
+        if weight >= quorum {
+            let qc = QuorumCertificate {
+                utxo_id,
+                tx_hash,
+                epoch: bft.current_epoch,
+                certified_weight: weight,
+                quorum_weight: quorum,
+                signatures: active_sigs,
+            };
+            bft.verify_quorum_certificate(&qc)?;
+            return Ok(VoteOutcome::Finalized(Box::new(qc)));
+        }
+        Ok(VoteOutcome::Accepted)
+    }
+
+    fn record_vote(guard: &mut RouterState, vote: FastPathVote) -> Result<VoteOutcome, OnionError> {
         let key = (vote.validator_pk, vote.utxo_id);
-        match guard.get(&key) {
+        match guard.by_validator.get(&key) {
             None => {
-                guard.insert(key, (vote.tx_hash, vote.sig));
+                guard.by_validator.insert(key, (vote.tx_hash, vote.sig));
+                guard
+                    .by_tx
+                    .entry((vote.utxo_id, vote.tx_hash))
+                    .or_default()
+                    .insert(vote.validator_pk, vote.sig);
                 Ok(VoteOutcome::Accepted)
             }
             Some((prev_tx, _)) if *prev_tx == vote.tx_hash => Ok(VoteOutcome::Duplicate),
@@ -67,6 +146,7 @@ impl VoteRouter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use onion_core::Validator;
     use onion_crypto::{derive_keypair, sign};
 
     #[tokio::test]
@@ -97,5 +177,60 @@ mod tests {
             router.ingest(v2).await.expect("eq"),
             VoteOutcome::Equivocation(_)
         ));
+    }
+
+    #[tokio::test]
+    async fn aggregates_quorum_certificate_in_one_rtt() {
+        let keys: Vec<_> = (1u8..=4)
+            .map(|i| {
+                let mut s = [0u8; 32];
+                s[0] = i;
+                s[31] = 0x77;
+                derive_keypair(&s).expect("kp")
+            })
+            .collect();
+        let mut vals = BTreeMap::new();
+        for (_, pk) in &keys {
+            vals.insert(
+                *pk,
+                Validator {
+                    pk: *pk,
+                    bond: 10_000,
+                    active: true,
+                    unbonding: false,
+                    slashed: false,
+                },
+            );
+        }
+        let bft = ChronoBondBFT::new(vals);
+        let router = VoteRouter::new();
+        let utxo = [0x42; 32];
+        let tx = [0x99; 32];
+        let msg = vote_message(&utxo, &tx).expect("msg");
+
+        // 4 validators of 10_000 => total 40_000 => quorum = 26_667 (needs 3 votes)
+        for (idx, (sk, pk)) in keys.iter().take(3).enumerate() {
+            let out = router
+                .ingest_with_bft(
+                    &bft,
+                    FastPathVote {
+                        validator_pk: *pk,
+                        utxo_id: utxo,
+                        tx_hash: tx,
+                        sig: sign(sk, &msg),
+                    },
+                )
+                .await
+                .expect("vote");
+            if idx < 2 {
+                assert_eq!(out, VoteOutcome::Accepted);
+            } else {
+                let VoteOutcome::Finalized(qc) = out else {
+                    panic!("expected Finalized on 3rd validator vote");
+                };
+                assert_eq!(qc.certified_weight, 30_000);
+                assert_eq!(bft.verify_quorum_certificate(&qc).expect("qc"), 30_000);
+            }
+        }
     }
 }

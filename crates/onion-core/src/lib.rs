@@ -31,6 +31,8 @@ pub enum OnionError {
     InvalidGraceWindow,
     #[error("step_value deve ser positivo")]
     InvalidStepValue,
+    #[error("valor de transferência deve ser positivo")]
+    InvalidTransferAmount,
     #[error("expiry_epoch deve ser maior que current_epoch")]
     ExpiryNotInFuture,
     #[error("saldo insuficiente")]
@@ -63,6 +65,8 @@ pub enum OnionError {
     ValidatorNotActive,
     #[error("equivocação exige tx1_hash != tx2_hash")]
     SameTransactionVote,
+    #[error("certificado de quórum inválido ou peso insuficiente")]
+    QuorumNotReached,
 }
 
 pub fn onion_step(
@@ -365,6 +369,45 @@ impl ChronoBondBFT {
             .ok_or(OnionError::Overflow)?;
         Ok((burned, reward))
     }
+
+    /// Verify a 1-RTT Fast-Path BCB Quorum Certificate over `(utxo_id, tx_hash)`.
+    pub fn verify_quorum_certificate(&self, qc: &QuorumCertificate) -> Result<u64, OnionError> {
+        let total = self.total_active_weight()?;
+        let quorum = self.quorum_weight()?;
+        if total == 0 || qc.signatures.is_empty() {
+            return Err(OnionError::QuorumNotReached);
+        }
+        let msg = vote_message(&qc.utxo_id, &qc.tx_hash)?;
+        let mut certified_weight = 0u64;
+        for (pk, sig) in &qc.signatures {
+            let Some(val) = self.validators.get(pk) else {
+                return Err(OnionError::ValidatorNotActive);
+            };
+            let w = val.effective_weight(self.required_bond);
+            if w == 0 {
+                return Err(OnionError::ValidatorNotActive);
+            }
+            if !verify(pk, &msg, sig) {
+                return Err(OnionError::InvalidSignature("QuorumCertificate"));
+            }
+            certified_weight = certified_weight.checked_add(w).ok_or(OnionError::Overflow)?;
+        }
+        if certified_weight < quorum {
+            return Err(OnionError::QuorumNotReached);
+        }
+        Ok(certified_weight)
+    }
+}
+
+/// 1-RTT Fast-Path BCB Quorum Certificate binding an exact spend `tx_hash` to `utxo_id`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuorumCertificate {
+    pub utxo_id: Hash32,
+    pub tx_hash: Hash32,
+    pub epoch: u64,
+    pub certified_weight: u64,
+    pub quorum_weight: u64,
+    pub signatures: BTreeMap<PubKey32, Sig64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -445,6 +488,33 @@ impl Ledger {
             total = total.checked_add(*r).ok_or(OnionError::Overflow)?;
         }
         Ok(total)
+    }
+
+    /// Execute an atomic P2P balance transfer signed by `sender_pk` with exact conservation.
+    pub fn simple_transfer(
+        &mut self,
+        sender_pk: PubKey32,
+        receiver_pk: PubKey32,
+        amount: u64,
+        nonce: u64,
+        sig: &Sig64,
+    ) -> Result<Hash32, OnionError> {
+        if amount == 0 {
+            return Err(OnionError::InvalidTransferAmount);
+        }
+        let sender_bal = self.balances.get(&sender_pk).copied().unwrap_or(0);
+        if sender_bal < amount {
+            return Err(OnionError::InsufficientBalance);
+        }
+        let ab = amount.to_be_bytes();
+        let nb = nonce.to_be_bytes();
+        let msg = Self::sign_msg(b"SIMPLE_TRANSFER", &[&sender_pk, &receiver_pk, &ab, &nb])?;
+        if !verify(&sender_pk, &msg, sig) {
+            return Err(OnionError::InvalidSignature("SIMPLE_TRANSFER"));
+        }
+        self.balances.insert(sender_pk, sender_bal - amount);
+        self.credit(receiver_pk, amount)?;
+        Ok(domain_hash(DOM_TX_HASH, &[&msg])?)
     }
 
     #[allow(clippy::too_many_arguments)]

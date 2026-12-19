@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, "feat/**"]
 
 permissions:
   contents: read
@@ -30,3 +30,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Executar testes do workspace Cargo
         run: cargo test --workspace
+      - name: Gerar e verificar recibo devnet (onioncoin CLI)
+        run: |
+          cargo run -p onion-node --bin onioncoin -- simulate --steps 128 --claimed 73 --out /tmp/session.json
+          cargo run -p onion-node --bin onioncoin -- verify-receipt /tmp/session.json
