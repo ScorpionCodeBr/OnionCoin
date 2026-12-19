@@ -1,0 +1,11 @@
+[package]
+name = "onion-crypto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "OnionCoin domain-separated BLAKE3 framing and BIP-340 Schnorr signatures."
+
+[dependencies]
+blake3.workspace = true
+k256.workspace = true
+thiserror.workspace = true

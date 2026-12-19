@@ -1,0 +1,12 @@
+[package]
+name = "onion-node"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Async Fast-Path BCB vote router with automatic equivocation detection."
+
+[dependencies]
+onion-core.workspace = true
+onion-crypto.workspace = true
+thiserror.workspace = true
+tokio.workspace = true

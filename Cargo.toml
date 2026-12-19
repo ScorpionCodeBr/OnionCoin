@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/onion-crypto",
+    "crates/onion-core",
+    "crates/onion-node",
+    "crates/onion-bench",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+blake3 = "1.5"
+k256 = { version = "0.13", features = ["schnorr"] }
+thiserror = "1.0"
+tokio = { version = "1.40", features = ["rt-multi-thread", "macros", "sync"] }
+criterion = "0.5"
+onion-crypto = { path = "crates/onion-crypto" }
+onion-core = { path = "crates/onion-core" }

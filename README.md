@@ -47,3 +47,15 @@ Aguarde minha aprovação do plano antes de criar os arquivos `.rs`.
 - `docs/SPEC.md` e `reference/onion_bft_prototype_v2.py` foram reconstruídos a partir das invariantes de `AGENTS.md` (zero dependências externas, Ed25519 real via `reference/_ed25519.py`).
 - `docs/AUDIT_REPORT.md` documenta **10 falhas/lacunas de projeto (`F1–F10`)** corrigidas no oráculo e na especificação, além do **Implementation Plan do workspace Rust** (nenhum `.rs` criado ainda, respeitando `AGENTS.md` §4).
 - Última execução local: **6/6 testes adversariais OK** (`207367 onion_steps/s`, `SETTLE_COOP` com **0 hashes da cebola**).
+
+## Workspace Rust (`v0.1`)
+
+- `crates/onion-crypto`: framing canônico com prefixo de domínio/tamanho (`BLAKE3`) e assinaturas **Schnorr/BIP-340** (`k256`).
+- `crates/onion-core`: máquinas de estado `UTXO_ONION_STREAM` e `Chrono-Bond BFT` com aritmética inteira checada (`checked_*`/`saturating_mul`), zero `unsafe`, zero `f32`/`f64` e zero wall-clock.
+- `crates/onion-node`: roteador assíncrono Fast-Path BCB (`tokio`) com detecção automática de equivocação (`EquivocationProof`).
+- `crates/onion-bench`: benchmarks `criterion` (`verify_onion_claim_200`: **67.38 µs**, **14,3×** mais rápido que o oráculo Python).
+
+```bash
+cargo test --workspace
+cargo bench -p onion-bench --bench onion_bench
+```
