@@ -1,6 +1,6 @@
-# AGENTS.md — Onion-Cash Protocol Rules & Engineering Invariants
+# AGENTS.md — OnionCoin Protocol Rules & Engineering Invariants
 
-Este arquivo define as regras permanentes e inegociáveis do projeto **Onion-Cash** (`UTXO_ONION_STREAM` + `Chrono-Bond BFT`). Todo código, plano de implementação, refatoração ou teste gerado neste repositório DEVE obedecer estritamente a estas restrições.
+Este arquivo define as regras permanentes e inegociáveis do projeto **OnionCoin** (`UTXO_ONION_STREAM` + `Chrono-Bond BFT`). Todo código, plano de implementação, refatoração ou teste gerado neste repositório DEVE obedecer estritamente a estas restrições.
 
 ## 1. Identidade do Projeto e Escopo Ativo
 - **Arquitetura oficial:** Criptomoeda UTXO de finalidade determinística baseada em:

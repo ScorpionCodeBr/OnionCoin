@@ -1,11 +1,11 @@
-# Onion-Cash — Starter Kit para Google Antigravity
+# OnionCoin — Starter Kit para Google Antigravity
 
-Pacote inicial limpo e autossuficiente do protocolo **Onion-Cash** (`UTXO_ONION_STREAM` + `Chrono-Bond BFT`), estruturado para desenvolvimento assistido por agentes no **Google Antigravity**.
+Pacote inicial limpo e autossuficiente do protocolo **OnionCoin** (`UTXO_ONION_STREAM` + `Chrono-Bond BFT`), estruturado para desenvolvimento assistido por agentes no **Google Antigravity**.
 
 ## Estrutura do Projeto
 
 ```text
-onion-cash/
+OnionCoin/
 ├── AGENTS.md                         # Regras permanentes e invariantes (carregado automaticamente pelo Antigravity)
 ├── README.md                         # Guia rápido de uso e prompt inicial
 ├── .gitignore                        # Regras de exclusão para Python, Rust e IDEs
@@ -19,16 +19,16 @@ onion-cash/
 
 1. Extraia este pacote e inicialize o versionamento Git:
    ```bash
-   cd onion-cash
+   cd OnionCoin
    git init
    git add .
-   git commit -m "chore: initial Onion-Cash spec, AGENTS rules and Python oracle v2"
+   git commit -m "chore: initial OnionCoin spec, AGENTS rules and Python oracle v2"
    ```
 2. Valide o oráculo localmente (Python 3.9+, sem dependências externas):
    ```bash
    python reference/onion_bft_prototype_v2.py
    ```
-3. Abra a pasta `onion-cash` no **Google Antigravity** (Desktop/CLI ou suba para o GitHub e anexe nos Remote Agents).
+3. Abra a pasta `OnionCoin` no **Google Antigravity** (Desktop/CLI ou suba para o GitHub e anexe nos Remote Agents).
 4. Cole o prompt inicial abaixo em modo **Plan**:
 
 ```text
