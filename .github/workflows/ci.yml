@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  oracle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar ruff
+        run: python -m pip install --upgrade ruff
+      - name: Lint crítico (ruff)
+        run: ruff check --select E9,F,B,S --ignore S101 reference/onion_bft_prototype_v2.py
+      - name: Executar oráculo Python (6 testes adversariais + benchmark)
+        run: python reference/onion_bft_prototype_v2.py

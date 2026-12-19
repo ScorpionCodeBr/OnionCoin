@@ -41,3 +41,9 @@ Antes de criar qualquer código em Rust, produza um Implementation Plan detalhan
 
 Aguarde minha aprovação do plano antes de criar os arquivos `.rs`.
 ```
+
+## Status da Auditoria e Linha de Base
+
+- `docs/SPEC.md` e `reference/onion_bft_prototype_v2.py` foram reconstruídos a partir das invariantes de `AGENTS.md` (zero dependências externas, Ed25519 real via `reference/_ed25519.py`).
+- `docs/AUDIT_REPORT.md` documenta **10 falhas/lacunas de projeto (`F1–F10`)** corrigidas no oráculo e na especificação, além do **Implementation Plan do workspace Rust** (nenhum `.rs` criado ainda, respeitando `AGENTS.md` §4).
+- Última execução local: **6/6 testes adversariais OK** (`207367 onion_steps/s`, `SETTLE_COOP` com **0 hashes da cebola**).
