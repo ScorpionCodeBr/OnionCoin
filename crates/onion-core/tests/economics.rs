@@ -16,12 +16,10 @@ fn kp(tag: u8) -> (SigningKey, PubKey32) {
     derive_keypair(&seed).expect("seed")
 }
 
-fn setup_world() -> (
-    Vec<(SigningKey, PubKey32)>,
-    Ledger,
-    (SigningKey, PubKey32),
-    (SigningKey, PubKey32),
-) {
+type KeyPair = (SigningKey, PubKey32);
+type TestWorld = (Vec<KeyPair>, Ledger, KeyPair, KeyPair);
+
+fn setup_world() -> TestWorld {
     let v_keys: Vec<_> = (1u8..=4).map(kp).collect();
     let mut vals = BTreeMap::new();
     for (_, pk) in &v_keys {

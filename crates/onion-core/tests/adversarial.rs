@@ -15,13 +15,10 @@ fn kp(tag: u8) -> (onion_crypto::SigningKey, PubKey32) {
     derive_keypair(&seed).expect("valid seed")
 }
 
-fn make_world() -> (
-    Vec<(onion_crypto::SigningKey, PubKey32)>,
-    Ledger,
-    (onion_crypto::SigningKey, PubKey32),
-    (onion_crypto::SigningKey, PubKey32),
-    (onion_crypto::SigningKey, PubKey32),
-) {
+type KeyPair = (onion_crypto::SigningKey, PubKey32);
+type TestWorld = (Vec<KeyPair>, Ledger, KeyPair, KeyPair, KeyPair);
+
+fn make_world() -> TestWorld {
     let v_keys: Vec<_> = (1..=4).map(kp).collect();
     let mut vals = BTreeMap::new();
     for (_, pk) in &v_keys {
@@ -48,6 +45,7 @@ fn make_world() -> (
     (v_keys, ledger, payer, payee, wb)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn open(
     ledger: &mut Ledger,
     payer: &(onion_crypto::SigningKey, PubKey32),

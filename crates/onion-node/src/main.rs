@@ -41,16 +41,10 @@ fn kp(tag: u8) -> Result<(SigningKey, PubKey32), String> {
     derive_keypair(&seed).map_err(|e| e.to_string())
 }
 
-fn build_default_devnet_ledger() -> Result<
-    (
-        Ledger,
-        Vec<(SigningKey, PubKey32)>,
-        (SigningKey, PubKey32),
-        (SigningKey, PubKey32),
-        (SigningKey, PubKey32),
-    ),
-    String,
-> {
+type KeyPair = (SigningKey, PubKey32);
+type DevnetFixture = (Ledger, Vec<KeyPair>, KeyPair, KeyPair, KeyPair);
+
+fn build_default_devnet_ledger() -> Result<DevnetFixture, String> {
     let v_genesis: Vec<_> = (1u8..=3).map(kp).collect::<Result<Vec<_>, _>>()?;
     let v4 = kp(4)?;
     let mut val_map = BTreeMap::new();
