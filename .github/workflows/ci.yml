@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, "feat/**"]
+    branches: [main, "feat/**", "chore/**"]
 
 permissions:
   contents: read
@@ -28,7 +28,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Executar testes do workspace Cargo (inclui cluster TCP + disco)
+      - name: Lint estrito (cargo clippy -D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Executar testes do workspace Cargo (inclui cluster TCP + disco + economia v0.2)
         run: cargo test --workspace
       - name: Executar cluster TCP 4 nós com persistência em disco e verificar recibos
         run: |
