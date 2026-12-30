@@ -1,11 +1,10 @@
-//! Domain-separated length-prefixed BLAKE3 hashing and BIP-340 Schnorr signatures.
+//! Domain-separated length-prefixed BLAKE3 hashing and BIP-340 Schnorr signatures
+//! backed by audited constant-time `libsecp256k1` (`secp256k1` crate).
 //!
 //! No `unsafe`, no floating-point arithmetic, and no panics (`unwrap`/`expect`)
 //! on verification paths.
 
-use k256::schnorr::signature::{Signer, Verifier};
-pub use k256::schnorr::SigningKey;
-use k256::schnorr::{Signature, VerifyingKey};
+use secp256k1::{schnorr::Signature, Keypair, Secp256k1, SecretKey, XOnlyPublicKey};
 use thiserror::Error;
 
 pub const DOM_ONION_STEP: &[u8] = b"ONION_STEP_V1";
@@ -17,6 +16,16 @@ pub const DOM_VDF: &[u8] = b"VDF_MATURATION_V1";
 pub type Hash32 = [u8; 32];
 pub type PubKey32 = [u8; 32];
 pub type Sig64 = [u8; 64];
+
+/// Opaque BIP-340 Schnorr signing key backed by `secp256k1::Keypair`.
+#[derive(Clone)]
+pub struct SigningKey(Keypair);
+
+impl std::fmt::Debug for SigningKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SigningKey([REDACTED])")
+    }
+}
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum CryptoError {
@@ -61,26 +70,30 @@ pub fn domain_hash(domain: &[u8], fields: &[&[u8]]) -> Result<Hash32, CryptoErro
 
 /// Deterministic keypair derivation for tests, benchmarks, and simulations.
 pub fn derive_keypair(seed_bytes: &[u8; 32]) -> Result<(SigningKey, PubKey32), CryptoError> {
-    let sk = SigningKey::from_bytes(seed_bytes).map_err(|_| CryptoError::InvalidSecretKey)?;
-    let pk_bytes: [u8; 32] = sk.verifying_key().to_bytes().into();
-    Ok((sk, pk_bytes))
+    let secp = Secp256k1::new();
+    let sk = SecretKey::from_slice(seed_bytes).map_err(|_| CryptoError::InvalidSecretKey)?;
+    let kp = Keypair::from_secret_key(&secp, &sk);
+    let (xonly, _parity) = kp.x_only_public_key();
+    Ok((SigningKey(kp), xonly.serialize()))
 }
 
-/// Sign `msg` using BIP-340 Schnorr over secp256k1.
+/// Sign `msg` using deterministic BIP-340 Schnorr over `libsecp256k1`.
 pub fn sign(sk: &SigningKey, msg: &[u8]) -> Sig64 {
-    let sig: Signature = sk.sign(msg);
-    sig.to_bytes()
+    let secp = Secp256k1::signing_only();
+    let sig = secp.sign_schnorr_no_aux_rand(msg, &sk.0);
+    sig.to_byte_array()
 }
 
 /// Verify a BIP-340 Schnorr signature. Returns `false` on malformed keys/sigs.
 pub fn verify(pk: &PubKey32, msg: &[u8], sig_bytes: &Sig64) -> bool {
-    let Ok(vk) = VerifyingKey::from_bytes(pk) else {
+    let Ok(xonly) = XOnlyPublicKey::from_slice(pk) else {
         return false;
     };
-    let Ok(sig) = Signature::try_from(sig_bytes.as_slice()) else {
+    let Ok(sig) = Signature::from_slice(sig_bytes) else {
         return false;
     };
-    vk.verify(msg, &sig).is_ok()
+    let secp = Secp256k1::verification_only();
+    secp.verify_schnorr(&sig, msg, &xonly).is_ok()
 }
 
 #[cfg(test)]

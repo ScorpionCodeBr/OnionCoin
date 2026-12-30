@@ -13,8 +13,8 @@ This document defines the exact audit boundary and verification checklist requir
 - `crates/onion-bft` — Dual-Path BFT quorum certificates (`(2 * total_active_weight) / 3 + 1`), deterministic 90%/10% slashing, quadratic Inactivity Leak, strict logical clock (zero wall-clock).
 - `crates/onion-node` — TCP framing, atomic persistence, peer vote verification.
 
-## 3. Known Pre-Audit Finding (Tracked Before Mainnet)
-- **`RUSTSEC-2026-0387` (`crypto-bigint v0.5.5` via `k256 v0.13.4`):** Constant-time timing variability in `crypto-bigint < 0.7.6`. Detected automatically by CI `cargo-audit`. **Pre-mainnet remediation:** upgrade `onion-crypto` to `k256 >= 0.14` (which uses `crypto-bigint >= 0.7.9`) or switch to audited C `libsecp256k1` (`secp256k1` crate).
+## 3. Pre-Audit Finding Resolved
+- **`RUSTSEC-2026-0387` (`crypto-bigint v0.5.5` via `k256 v0.13.4`) — RESOLVED:** Constant-time timing variability detected by CI `cargo-audit` was eliminated by migrating `crates/onion-crypto` to audited constant-time `libsecp256k1` (`secp256k1` 0.30, BIP-340 Schnorr). `cargo-audit` now enforces **zero advisories and zero ignores**.
 
 ## 4. Open-Source Audit Grant Pathways
 - **[OSTIF](https://ostif.org/)** — facilitates grant-funded security audits for open-source cryptographic infrastructure.

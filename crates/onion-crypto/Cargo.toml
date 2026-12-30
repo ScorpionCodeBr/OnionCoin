@@ -7,5 +7,5 @@ description = "OnionCoin domain-separated BLAKE3 framing and BIP-340 Schnorr sig
 
 [dependencies]
 blake3.workspace = true
-k256.workspace = true
+secp256k1.workspace = true
 thiserror.workspace = true
