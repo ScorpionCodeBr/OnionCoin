@@ -1,0 +1,22 @@
+name: AI Auto-Improve
+
+on:
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  improve:
+    uses: ScorpionCodeBr/ai-auto-improve-hub/.github/workflows/reusable-ai-improve.yml@main
+    with:
+      rust_toolchain: 'stable'
+      setup_cmd: 'python -m pip install --upgrade ruff'
+      lint_cmd: 'ruff check --select E9,F,B,S --ignore S101 reference/onion_bft_prototype_v2.py && cargo clippy --workspace --all-targets -- -D warnings'
+      test_cmd: 'python reference/onion_bft_prototype_v2.py && cargo test --workspace'
+      auto_merge: false
+    secrets:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
