@@ -1,0 +1,42 @@
+name: Cryptographic Security Pre-Audit (RustSec + Clippy + Oracle)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'reference/**'
+      - '.github/workflows/security-audit.yml'
+  schedule:
+    - cron: '0 3 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: onioncoin-security-audit
+  cancel-in-progress: true
+
+jobs:
+  rustsec-and-invariants:
+    name: RustSec Audit, Strict Clippy, TCP 4-Node Tests & Python Oracle
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Check RustSec dependency advisories (cargo-audit)
+        uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Enforce zero clippy warnings & zero unsafe/unwrap regressions
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Run full Rust workspace tests (including 4-node TCP & slashed/forged vote rejection)
+        run: cargo test --workspace
+      - name: Run executable Python protocol oracle (6 adversarial tests + 0-hash SETTLE_COOP)
+        run: python3 reference/onion_bft_prototype_v2.py
