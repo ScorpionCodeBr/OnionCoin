@@ -236,4 +236,95 @@ mod tests {
             }
         }
     }
+
+    #[tokio::test]
+    async fn rejects_slashed_and_forged_votes_in_bft_router() {
+        let (sk_active, pk_active) = derive_keypair(&[0x31u8; 32]).expect("kp1");
+        let (sk_slashed, pk_slashed) = derive_keypair(&[0x32u8; 32]).expect("kp2");
+        let (sk_unknown, pk_unknown) = derive_keypair(&[0x33u8; 32]).expect("kp3");
+
+        let mut vals = BTreeMap::new();
+        vals.insert(
+            pk_active,
+            Validator {
+                pk: pk_active,
+                bond: 10_000,
+                active: true,
+                unbonding: false,
+                slashed: false,
+            },
+        );
+        vals.insert(
+            pk_slashed,
+            Validator {
+                pk: pk_slashed,
+                bond: 0,
+                active: false,
+                unbonding: false,
+                slashed: true,
+            },
+        );
+        let bft = ChronoBondBFT::new(vals);
+        let router = VoteRouter::new();
+        let utxo = [0x55; 32];
+        let tx = [0x66; 32];
+        let msg = vote_message(&utxo, &tx).expect("msg");
+
+        // Unknown validator rejected
+        let err_unknown = router
+            .ingest_with_bft(
+                &bft,
+                FastPathVote {
+                    validator_pk: pk_unknown,
+                    utxo_id: utxo,
+                    tx_hash: tx,
+                    sig: sign(&sk_unknown, &msg),
+                },
+            )
+            .await;
+        assert!(matches!(err_unknown, Err(OnionError::ValidatorNotActive)));
+
+        // Slashed validator rejected
+        let err_slashed = router
+            .ingest_with_bft(
+                &bft,
+                FastPathVote {
+                    validator_pk: pk_slashed,
+                    utxo_id: utxo,
+                    tx_hash: tx,
+                    sig: sign(&sk_slashed, &msg),
+                },
+            )
+            .await;
+        assert!(matches!(err_slashed, Err(OnionError::ValidatorNotActive)));
+
+        // Forged signature from active validator rejected
+        let err_forged = router
+            .ingest_with_bft(
+                &bft,
+                FastPathVote {
+                    validator_pk: pk_active,
+                    utxo_id: utxo,
+                    tx_hash: tx,
+                    sig: sign(&sk_unknown, &msg),
+                },
+            )
+            .await;
+        assert!(matches!(err_forged, Err(OnionError::InvalidSignature(_))));
+
+        // Valid signature from active validator accepted & finalized (single active validator)
+        let ok = router
+            .ingest_with_bft(
+                &bft,
+                FastPathVote {
+                    validator_pk: pk_active,
+                    utxo_id: utxo,
+                    tx_hash: tx,
+                    sig: sign(&sk_active, &msg),
+                },
+            )
+            .await
+            .expect("valid vote");
+        assert!(matches!(ok, VoteOutcome::Finalized(_)));
+    }
 }
