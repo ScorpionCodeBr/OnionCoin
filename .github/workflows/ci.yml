@@ -13,8 +13,8 @@ jobs:
   oracle:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Instalar ruff
@@ -27,7 +27,7 @@ jobs:
   rust:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Lint estrito (cargo clippy -D warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Executar testes do workspace Cargo (inclui cluster TCP + disco + economia v0.2)
