@@ -37,7 +37,7 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           # Upstream k256 0.13.4 transitively depends on crypto-bigint 0.5.5 (RUSTSEC-2026-0387).
           # Tracked in docs/SECURITY_AUDIT_SCOPE.md for migration to k256 0.14 / libsecp256k1 before mainnet.
-          args: --ignore RUSTSEC-2026-0387
+          ignore: RUSTSEC-2026-0387
       - name: Enforce zero clippy warnings & zero unsafe/unwrap regressions
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Run full Rust workspace tests (including 4-node TCP & slashed/forged vote rejection)
