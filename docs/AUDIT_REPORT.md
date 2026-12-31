@@ -23,9 +23,11 @@
 
 ---
 
-## 2. Implementation Plan — Porte para Rust (aguardando aprovação)
+## 2. Implementation Plan — Porte para Rust (EXECUTADO)
 
-Seguindo `AGENTS.md` §4, **nenhum arquivo `.rs` foi criado ainda**. Proposta de arquitetura para aprovação:
+> **Atualização (2026-12-31):** o porte descrito abaixo foi executado e está publicado: o workspace Rust existe com os 4 crates propostos (`onion-crypto`, `onion-core`, `onion-node`, `onion-bench`), mapeamento 1:1 com o oráculo Python e CI verde. O texto original do plano é mantido abaixo como registro histórico.
+
+Seguindo `AGENTS.md` §4, o plano original propunha a seguinte arquitetura:
 
 1. **Workspace Cargo (`Cargo.toml`):**
    - `crates/onion-crypto`: `domain_frame` com `blake3`, assinaturas Schnorr/BIP-340 (`k256` ou `secp256k1`), erros tipados via `thiserror`.
@@ -62,4 +64,23 @@ Executado com `python3 reference/onion_bft_prototype_v2.py` (Python 3.12, zero d
 | Throughput (`onion_steps/s`) | `207.367` | `~2.968.240` | **14,3×** |
 | Hashes da cebola em `SETTLE_COOP` | **0** | **0** | O(1) exato |
 
-Testes do workspace Rust (`cargo test --workspace`): **9/9 OK** (`onion-crypto`: 2, `onion-core/tests/adversarial.rs`: 6, `onion-node`: 1 `tokio::test`).
+Testes do workspace Rust (`cargo test --workspace`): **19/19 OK** (contagem verificada em 2026-12-31: suítes adversarial, economics, lean_bridge_properties, unitários de `onion-crypto`/`onion-core` e `onion-node`, incluindo o teste de cluster TCP).
+
+---
+
+## 5. Reverificação F1–F10 contra o código atual (2026-12-31)
+
+Rodada de melhoria contínua de 2026-12-31 conferiu cada item contra o workspace Rust atual e o oráculo Python (6/6 testes adversariais do oráculo verdes):
+
+- **F1** — `settle_payee` rejeita `claimed_steps > max_steps`, credita o troco ao `payer_pk` e assina `(utxo_id, claimed, payout, change, payee, payer)`. **Conforme.**
+- **F2** — direção da cadeia fixada e documentada em `build_onion_chain`/`verify_onion_claim`. **Conforme.**
+- **F3** — `SETTLE_COOP` assina `utxo_id` e é auditado com **0 hashes da cebola** (teste de ponte Lean). **Conforme.**
+- **F4** — `refund_payer` bloqueado antes de `expiry_epoch + grace_window` (`RefundTooEarly`); `spent` rejeita segundo gasto. **Conforme.**
+- **F5** — `effective_weight = min(bond, required_bond)`. **Conforme.**
+- **F6** — penalidade de leak saturada: `min(bond, raw_penalty)` com `saturating_mul`. **Conforme.**
+- **F7** — **divergência real encontrada e corrigida nesta rodada:** a SPEC (§2/§5.3) e o Rust usavam `reward = bond / 10`, `burned = bond - reward`, mas o arquivo Lean definia `slashBurn = (9 * bond) / 10` com a recompensa como complemento — divergente para `bond` não múltiplo de 10 (ex.: `bond = 19` → Lean queimava 17/recompensava 2; SPEC/Rust: 18/1; `bond = 1` → Lean queimava 0/recompensava 1; SPEC/Rust: 1/0). Lado canônico = SPEC (documento normativo). O Lean foi corrigido (`slashReward = bond / 10`, `slashBurn = bond - slashReward`) e ganhou teoremas de valor exato (`slash_reward_exact`, `slash_burn_exact`, axiom-free) e exemplos concretos de regressão; o teste de ponte Rust passou a afirmar os **valores exatos** (não só a soma de conservação), com casos de borda determinísticos (1, 9, 10, 11, 19, 99, 101). Dentes provados por mutação: reintroduzir a fórmula antiga quebra o teste Rust e a compilação Lean. Estado `unbonding` continua slashável no Rust. **Corrigido e fechado.**
+- **F8** — `vdf_maturation_proof` vincula `(CHAIN_ID, validator_pk, bond_utxo_id, join_epoch, iterations)` sob `VDF_MATURATION_V1`, com `iterations >= min_vdf_iterations` imposto. **Conforme.**
+- **F9** — `domain_frame` prefixa comprimento (`u32_be`) do domínio e de cada campo. **Conforme.**
+- **F10** — `docs/SPEC.md`, oráculo Python e workflows de CI presentes e verdes. **Conforme.** (Título interno da SPEC corrigido de v0.1 para v0.2 nesta rodada, em paridade com o README e com a camada econômica v0.2 da §6.)
+
+Verificação formal (2026-12-31): `lean formal/OnionCoinInvariants.lean` (Lean 4.15.0) compila com **zero `sorry`**, sem `sorryAx` e sem `Classical.choice` nos `#print axioms` dos 8 teoremas.

@@ -13,8 +13,13 @@ non-negotiable invariants specified in `docs/SPEC.md` and `AGENTS.md`:
    any settled step count `k <= max_steps`, `payout + change = total_locked`
    with `payout = step_value * k <= total_locked`.
 3. **Deterministic Slashing Conservation (`slashing_burn_reward_conservation`)**:
-   Burning `90%` (`(9 * bond) / 10`) and rewarding `bond - burned` (`10%`)
-   strictly conserves supply (`burned + reward = bond`, zero inflation).
+   The whistleblower reward is `bond / 10` (floor, 10%) and the burn is the
+   exact complement `bond - reward` (~90%), exactly as `docs/SPEC.md` §2/§5.3
+   (F7, normative) and the Rust implementation define it. This strictly
+   conserves supply (`burned + reward = bond`, zero inflation). (An earlier
+   draft defined the burn as `(9 * bond) / 10` with the reward as complement;
+   that diverges from the SPEC for bonds not divisible by 10 — e.g. bond 19:
+   burn 17 / reward 2 instead of 18 / 1 — and was corrected to the SPEC.)
 4. **Quadratic Inactivity Leak Monotonicity (`inactivity_leak_monotone` &
    `inactivity_leak_strict_pos`)**:
    For offline validators once `stalled_rounds > trigger`, the per-round leak
@@ -28,13 +33,14 @@ namespace OnionCoin
 def quorumWeight (W : Nat) : Nat :=
   (2 * W) / 3 + 1
 
-/-- Slashing burn (90% permanently burned). -/
-def slashBurn (bond : Nat) : Nat :=
-  (9 * bond) / 10
-
-/-- Whistleblower reward (remaining 10%, exact integer complement). -/
+/-- Whistleblower reward: exactly `bond / 10` (floor), per SPEC §5.3 (F7). -/
 def slashReward (bond : Nat) : Nat :=
-  bond - slashBurn bond
+  bond / 10
+
+/-- Slashing burn: the exact complement of the reward (~90% permanently
+burned), per SPEC §5.3 (F7): `burned = bond - reward`. -/
+def slashBurn (bond : Nat) : Nat :=
+  bond - slashReward bond
 
 /-- Quadratic inactivity leak penalty for `leak_age = stalled - trigger`. -/
 def leakPenalty (base age : Nat) : Nat :=
@@ -95,19 +101,32 @@ theorem stream_settle_conservation
 
 /--
 **Theorem 3 (Slashing Burn + Whistleblower Conservation):**
-For any validator bond, the 90% permanent burn never exceeds `bond` and
+For any validator bond, the ~90% permanent burn never exceeds `bond` and
 `slashBurn bond + slashReward bond = bond` (zero inflationary minting).
+The split itself is pinned to the SPEC's exact values (F7):
+`slashReward bond = bond / 10` and `slashBurn bond = bond - bond / 10`.
 -/
+theorem slash_reward_exact (bond : Nat) :
+    slashReward bond = bond / 10 := rfl
+
+theorem slash_burn_exact (bond : Nat) :
+    slashBurn bond = bond - bond / 10 := rfl
+
 theorem slash_burn_le_bond (bond : Nat) :
     slashBurn bond <= bond := by
-  unfold slashBurn
+  unfold slashBurn slashReward
   omega
 
 theorem slashing_burn_reward_conservation (bond : Nat) :
     slashBurn bond + slashReward bond = bond := by
-  unfold slashReward
-  have hle := slash_burn_le_bond bond
+  unfold slashBurn slashReward
   omega
+
+/-- Concrete F7 regression cases (the bonds where the former Lean formula
+`(9 * bond) / 10` diverged from the SPEC/Rust split). -/
+example : slashBurn 19 = 18 ∧ slashReward 19 = 1 := ⟨rfl, rfl⟩
+example : slashBurn 1 = 1 ∧ slashReward 1 = 0 := ⟨rfl, rfl⟩
+example : slashBurn 10 = 9 ∧ slashReward 10 = 1 := ⟨rfl, rfl⟩
 
 /--
 **Theorem 4 (Quadratic Inactivity Leak Monotonicity & Strict Positivity):**
@@ -137,6 +156,8 @@ theorem inactivity_leak_strict_pos
 #print axioms bft_overlap_positive
 #print axioms stream_settle_conservation
 #print axioms slashing_burn_reward_conservation
+#print axioms slash_reward_exact
+#print axioms slash_burn_exact
 #print axioms inactivity_leak_monotone
 #print axioms inactivity_leak_strict_pos
 

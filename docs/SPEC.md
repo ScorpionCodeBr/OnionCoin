@@ -1,4 +1,4 @@
-# OnionCoin — Especificação Técnica Consolidada (v0.1)
+# OnionCoin — Especificação Técnica Consolidada (v0.2)
 
 > **Nota de proveniência:** Este documento consolida formalmente as invariantes de `AGENTS.md` e fecha as ambiguidades/falhas de projeto detectadas na auditoria (`docs/AUDIT_REPORT.md`, itens **F1–F10**). Caso o `docs/SPEC.md` original seja enviado posteriormente, este arquivo deve ser comparado e mesclado.
 

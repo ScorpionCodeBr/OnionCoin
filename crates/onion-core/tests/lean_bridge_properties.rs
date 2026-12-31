@@ -200,57 +200,105 @@ fn prop_lean_stream_coop_conservation_250_cases() {
     }
 }
 
+fn slash_one(
+    evil_sk: &SigningKey,
+    evil_pk: PubKey32,
+    whistle_pk: PubKey32,
+    case: u64,
+    bond: u64,
+) -> (u64, u64) {
+    let mut vals = BTreeMap::new();
+    vals.insert(
+        evil_pk,
+        Validator {
+            pk: evil_pk,
+            bond,
+            active: true,
+            unbonding: false,
+            slashed: false,
+        },
+    );
+    let mut bft = ChronoBondBFT::new(vals);
+
+    let mut utxo_id = [0u8; 32];
+    utxo_id[..8].copy_from_slice(&case.to_be_bytes());
+    let mut tx1 = [0x11u8; 32];
+    tx1[..8].copy_from_slice(&case.to_be_bytes());
+    let mut tx2 = [0x22u8; 32];
+    tx2[..8].copy_from_slice(&case.to_be_bytes());
+
+    let m1 = vote_message(&utxo_id, &tx1).expect("m1");
+    let m2 = vote_message(&utxo_id, &tx2).expect("m2");
+    let proof = EquivocationProof {
+        validator_pk: evil_pk,
+        utxo_id,
+        tx1_hash: tx1,
+        sig1: sign(evil_sk, &m1),
+        tx2_hash: tx2,
+        sig2: sign(evil_sk, &m2),
+    };
+
+    let (burned, reward) = bft.slash_equivocation(&proof, whistle_pk).expect("slash");
+    assert_eq!(bft.burned_supply, burned);
+    assert_eq!(bft.validators[&evil_pk].bond, 0);
+    assert!(bft.validators[&evil_pk].slashed);
+    assert!(!bft.validators[&evil_pk].active);
+    (burned, reward)
+}
+
 /// Bridges Lean 4 theorem `slashing_burn_reward_conservation` against real
 /// `ChronoBondBFT::slash_equivocation` across 100 randomized bonds.
+///
+/// F7 canonical split (docs/SPEC.md §2/§5.3, normative): the whistleblower
+/// reward is `bond / 10` (floor) and the burn is the exact complement
+/// `bond - reward`. These assertions pin the EXACT values — not only the
+/// conservation sum — so a mutation of the split on either side of the
+/// Lean/Rust bridge (e.g. the former Lean definition
+/// `burn = (9 * bond) / 10`, `reward = bond - burn`, which diverges for
+/// bonds not divisible by 10) fails this test.
 #[test]
 fn prop_lean_slashing_90_10_conservation_100_cases() {
     let mut rng = SplitMix64::new(0x0101_51A5_2026_0003);
     let (evil_sk, evil_pk) = keypair_from_id(301);
     let (_, whistle_pk) = keypair_from_id(302);
 
+    // Deterministic edge bonds first: non-multiples of 10 are exactly where
+    // the two historical formulas diverged (bond=19 -> SPEC/Rust 18 burned /
+    // 1 reward vs old Lean 17 burned / 2 reward; bond=1 -> 1 / 0 vs 0 / 1).
+    for (case, bond) in [1u64, 9, 10, 11, 19, 99, 101].iter().enumerate() {
+        let (burned, reward) = slash_one(&evil_sk, evil_pk, whistle_pk, case as u64, *bond);
+        assert_eq!(
+            reward,
+            bond / 10,
+            "edge case {case}: reward must be exactly bond/10 (bond={bond}, reward={reward})"
+        );
+        assert_eq!(
+            burned,
+            bond - bond / 10,
+            "edge case {case}: burned must be exactly bond - bond/10 (bond={bond}, burned={burned})"
+        );
+    }
+
     for case in 0..100u64 {
         let bond = rng.range(10, 10_000_000);
-        let mut vals = BTreeMap::new();
-        vals.insert(
-            evil_pk,
-            Validator {
-                pk: evil_pk,
-                bond,
-                active: true,
-                unbonding: false,
-                slashed: false,
-            },
-        );
-        let mut bft = ChronoBondBFT::new(vals);
-
-        let mut utxo_id = [0u8; 32];
-        utxo_id[..8].copy_from_slice(&case.to_be_bytes());
-        let mut tx1 = [0x11u8; 32];
-        tx1[..8].copy_from_slice(&case.to_be_bytes());
-        let mut tx2 = [0x22u8; 32];
-        tx2[..8].copy_from_slice(&case.to_be_bytes());
-
-        let m1 = vote_message(&utxo_id, &tx1).expect("m1");
-        let m2 = vote_message(&utxo_id, &tx2).expect("m2");
-        let proof = EquivocationProof {
-            validator_pk: evil_pk,
-            utxo_id,
-            tx1_hash: tx1,
-            sig1: sign(&evil_sk, &m1),
-            tx2_hash: tx2,
-            sig2: sign(&evil_sk, &m2),
-        };
-
-        let (burned, reward) = bft.slash_equivocation(&proof, whistle_pk).expect("slash");
+        let (burned, reward) = slash_one(&evil_sk, evil_pk, whistle_pk, case, bond);
         assert_eq!(
             burned + reward,
             bond,
             "case {case}: burned ({burned}) + reward ({reward}) must equal bond ({bond})"
         );
-        assert_eq!(bft.burned_supply, burned);
-        assert_eq!(bft.validators[&evil_pk].bond, 0);
-        assert!(bft.validators[&evil_pk].slashed);
-        assert!(!bft.validators[&evil_pk].active);
+        // Exact F7 values (SPEC-canonical), not just the sum: a split
+        // mutation on either side of the bridge must fail here.
+        assert_eq!(
+            reward,
+            bond / 10,
+            "case {case}: reward must be exactly bond/10 (bond={bond}, reward={reward})"
+        );
+        assert_eq!(
+            burned,
+            bond - bond / 10,
+            "case {case}: burned must be exactly bond - bond/10 (bond={bond}, burned={burned})"
+        );
     }
 }
 
