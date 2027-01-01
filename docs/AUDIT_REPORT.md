@@ -84,3 +84,14 @@ Rodada de melhoria contínua de 2026-12-31 conferiu cada item contra o workspace
 - **F10** — `docs/SPEC.md`, oráculo Python e workflows de CI presentes e verdes. **Conforme.** (Título interno da SPEC corrigido de v0.1 para v0.2 nesta rodada, em paridade com o README e com a camada econômica v0.2 da §6.)
 
 Verificação formal (2026-12-31): `lean formal/OnionCoinInvariants.lean` (Lean 4.15.0) compila com **zero `sorry`**, sem `sorryAx` e sem `Classical.choice` nos `#print axioms` dos 8 teoremas.
+
+## 6. Reverificação independente (2027-01-01) — itens F1–F10 e ponte Lean fechados
+
+Rodada de melhoria contínua de 2027-01-01 reconferiu o estado publicado (`77d7d0d`, `origin/main`) sem reutilizar os resultados da rodada anterior:
+
+- **Oráculo Python:** 6/6 testes adversariais verdes (`test_1`–`test_6`).
+- **Workspace Rust:** `cargo test --workspace` **19/19 verdes** (adversarial 6, economics 2, lean_bridge_properties 4, crypto 2, node 3, cluster TCP 2) e `cargo clippy --workspace --all-targets -- -D warnings` limpo.
+- **Lean:** `lean formal/OnionCoinInvariants.lean` compila com **zero `sorry`**; `#print axioms` dos 8 teoremas mostra apenas `propext`/`Quot.sound` (ou nenhum axioma) — sem `sorryAx`, sem `Classical.choice`. **Item da ponte formal: fechado.**
+- **Dentes da ponte (mutação, cópia descartável fora da árvore):** reintroduzir a fórmula antiga de slashing (`reward = bond - (9 * bond) / 10`) no motor Rust quebra `prop_lean_slashing_90_10_conservation_100_cases` na primeira borda (`bond = 1`: mutante recompensa 1, exato é 0). A ponte detecta divergência real entre motor e invariante — não é verificação circular.
+- **Divergências oráculo × Rust:** nenhuma nova encontrada — `quorum_weight`, `effective_weight = min(bond, required_bond)`, leak saturado, divisão F7, trava anti-hash-bomb (`max_steps <= 4096`) e teto de frame TCP (`MAX_FRAME_BYTES = 1 MiB`) idênticos nos dois motores.
+- **F1–F10:** nenhum item aberto sem ressalva permanece; F7 segue corrigido e com regressão de valor exato. **Item do relatório de auditoria: fechado.**
